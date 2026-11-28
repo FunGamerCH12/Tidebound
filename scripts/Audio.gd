@@ -9,4 +9,4 @@ func set_muted(value: bool) -> void:
 
 func set_volume(value: float) -> void:
     master_volume = clampf(value, 0.0, 1.0)
-    AudioServer.set_bus_volume_linear(0, master_volume)
+    AudioServer.set_bus_volume_db(0, linear_to_db(master_volume))

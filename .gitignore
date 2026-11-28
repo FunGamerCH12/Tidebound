@@ -1,0 +1,6 @@
+.godot/
+build/
+*.keystore
+*.jks
+keystore.b64
+keystore_info.txt

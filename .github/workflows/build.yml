@@ -23,71 +23,95 @@ jobs:
         run: |
           set -euxo pipefail
           export ANDROID_HOME=/usr/lib/android-sdk
-          export ANDROID_SDK_ROOT="$ANDROID_HOME"
           export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
           test -x "$JAVA_HOME/bin/java"
           test -d "$ANDROID_HOME/platform-tools"
 
-          # Install the exact Godot 4.3 export templates into the runner HOME.
-          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.3.stable"
-          mkdir -p "$TEMPLATE_DIR" "$RUNNER_TEMP/godot-templates"
-          curl -fL --retry 3 \
-            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz \
-            -o "$RUNNER_TEMP/godot-templates/templates.tpz"
-          unzip -q "$RUNNER_TEMP/godot-templates/templates.tpz" -d "$RUNNER_TEMP/godot-templates/unpacked"
-          cp -a "$RUNNER_TEMP/godot-templates/unpacked/templates/." "$TEMPLATE_DIR/"
-          test -s "$TEMPLATE_DIR/android_release.apk"
+          # GitHub mengganti HOME di dalam container (/github/home), sedangkan
+          # export template ada di /root. Hubungkan keduanya.
+          DEST="$HOME/.local/share/godot/export_templates/4.3.stable"
+          if [ ! -d "$DEST" ]; then
+            SRC="/root/.local/share/godot/export_templates/4.3.stable"
+            test -d "$SRC"
+            mkdir -p "$(dirname "$DEST")"
+            ln -sfn "$SRC" "$DEST"
+          fi
+          test -d "$DEST"
 
+          # Debug keystore (dibutuhkan Godot untuk validasi export)
+          KS_DIR="$HOME/.local/share/godot/keystores"
+          mkdir -p "$KS_DIR"
+          if [ ! -f "$KS_DIR/debug.keystore" ]; then
+            keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android \
+              -keystore "$KS_DIR/debug.keystore" -storepass android \
+              -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
+          fi
+
+          # Editor settings Godot
           mkdir -p "$HOME/.config/godot"
-          SETTINGS="$HOME/.config/godot/editor_settings-4.3.tres"
-          cat > "$SETTINGS" <<EOF
-          [gd_resource type="EditorSettings" format=3]
-          [resource]
-          export/android/java_sdk_path = "$JAVA_HOME"
-          export/android/android_sdk_path = "$ANDROID_HOME"
-          EOF
+          {
+            echo '[gd_resource type="EditorSettings" format=3]'
+            echo '[resource]'
+            echo "export/android/java_sdk_path = \"$JAVA_HOME\""
+            echo "export/android/android_sdk_path = \"$ANDROID_HOME\""
+            echo "export/android/debug_keystore = \"$KS_DIR/debug.keystore\""
+            echo 'export/android/debug_keystore_user = "androiddebugkey"'
+            echo 'export/android/debug_keystore_pass = "android"'
+            echo 'export/android/force_system_user = false'
+            echo 'export/android/shutdown_adb_on_exit = true'
+          } > "$HOME/.config/godot/editor_settings-4.3.tres"
 
-          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-
-      - name: Configure release signing
+      - name: Configure signing
         shell: bash
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
-          test -n "$ANDROID_KEYSTORE_BASE64"
-          test -n "$ANDROID_KEYSTORE_PASSWORD"
-          test -n "$ANDROID_KEY_ALIAS"
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KS_ALIAS" ]; then
+            printf '%s' "$KS_B64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+            test -s "$RUNNER_TEMP/release.keystore"
+            chmod 600 "$RUNNER_TEMP/release.keystore"
+            {
+              echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$RUNNER_TEMP/release.keystore"
+              echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$KS_ALIAS"
+              echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KS_PASS"
+              echo "BUILD_MODE=release"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::Secret keystore belum lengkap. Build memakai debug keystore (tidak bisa meng-update APK rilis)."
+            echo "BUILD_MODE=debug" >> "$GITHUB_ENV"
+          fi
 
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
-          test -s "$RUNNER_TEMP/release.keystore"
-          chmod 600 "$RUNNER_TEMP/release.keystore"
-
-          {
-            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$RUNNER_TEMP/release.keystore"
-            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$ANDROID_KEY_ALIAS"
-            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
-          } >> "$GITHUB_ENV"
-
-      - name: Validate project
+      - name: Import project
         shell: bash
         run: godot --headless --editor --path . --quit
 
-      - name: Export release APK
+      - name: Export APK
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build
-          godot --headless --path . --export-release "Android" build/raft-release.apk
-          test -s build/raft-release.apk
+          if [ "$BUILD_MODE" = "release" ]; then
+            godot --headless --path . --export-release "Android" build/tidebound.apk
+          else
+            godot --headless --path . --export-debug "Android" build/tidebound.apk
+          fi
+          test -s build/tidebound.apk
+          ls -lh build/tidebound.apk
+
+      - name: Show signature
+        shell: bash
+        continue-on-error: true
+        run: |
+          APKSIGNER=$(ls /usr/lib/android-sdk/build-tools/*/apksigner | tail -1)
+          "$APKSIGNER" verify --print-certs build/tidebound.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tidebound-android-release
-          path: build/raft-release.apk
+          name: tidebound-android-${{ env.BUILD_MODE }}
+          path: build/tidebound.apk
           if-no-files-found: error
           retention-days: 14

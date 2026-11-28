@@ -9,7 +9,7 @@ Prototype survival rakit 3D original menggunakan Godot 4.3 dan GDScript.
 - Tombol lompat, ambil barang, inventaris, dan simpan.
 - Barang hanyut: kayu, plastik, jerami, dan benih.
 - Autoload GameState (inventaris, stat, save/load) dan Audio.
-- GitHub Actions untuk ekspor APK debug Android arm64-v8a.
+- GitHub Actions untuk ekspor APK Android arm64-v8a (rilis bertanda tangan jika secret keystore ada).
 
 Seluruh visual dibuat dari primitive mesh dan shader original. Fase ini belum berisi sistem pertarungan atau senjata.
 
@@ -28,10 +28,12 @@ project.godot
 ```
 
 ## Build APK lewat HP
-1. Push file ke branch `main`.
-2. Buka tab **Actions** di repository.
-3. Pilih **Build Android APK** dan tunggu sampai workflow selesai.
-4. Buka run terbaru → **Artifacts** → unduh `tidebound-android-debug`.
-5. Ekstrak ZIP artifact dan pasang `raft.apk` di perangkat Android.
+1. Push file ke branch `main` (atau jalankan manual lewat tab **Actions**).
+2. Buka run terbaru, lalu unduh artifact `tidebound-android-release`.
+3. Ekstrak ZIP artifact dan pasang `tidebound.apk`.
 
-Build ini APK debug untuk pengujian, bukan rilis Play Store. Template ekspor harus cocok dengan versi Godot 4.3.
+### Secret yang dibutuhkan (Settings, Secrets and variables, Actions)
+- `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
+
+Jika secret belum lengkap, workflow tetap jalan dan menghasilkan APK debug (`tidebound-android-debug`).
+Pakai keystore yang sama di setiap build supaya APK baru bisa meng-update yang lama.
