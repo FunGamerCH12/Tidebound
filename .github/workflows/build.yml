@@ -68,21 +68,26 @@ jobs:
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          MODE=debug
           if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KS_ALIAS" ]; then
-            printf '%s' "$KS_B64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
-            test -s "$RUNNER_TEMP/release.keystore"
-            chmod 600 "$RUNNER_TEMP/release.keystore"
-            {
-              echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$RUNNER_TEMP/release.keystore"
-              echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$KS_ALIAS"
-              echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KS_PASS"
-              echo "BUILD_MODE=release"
-            } >> "$GITHUB_ENV"
+            printf '%s' "$KS_B64" | tr -d ' \t\r\n"' | base64 --decode -i > "$RUNNER_TEMP/release.keystore" 2>/dev/null || true
+            if [ -s "$RUNNER_TEMP/release.keystore" ] && keytool -list -keystore "$RUNNER_TEMP/release.keystore" -storepass "$KS_PASS" -alias "$KS_ALIAS" >/dev/null 2>&1; then
+              chmod 600 "$RUNNER_TEMP/release.keystore"
+              {
+                echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$RUNNER_TEMP/release.keystore"
+                echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$KS_ALIAS"
+                echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KS_PASS"
+              } >> "$GITHUB_ENV"
+              MODE=release
+            else
+              echo "::warning::Secret keystore tidak valid (base64 rusak, password atau alias salah). Build memakai debug keystore."
+            fi
           else
-            echo "::warning::Secret keystore belum lengkap. Build memakai debug keystore (tidak bisa meng-update APK rilis)."
-            echo "BUILD_MODE=debug" >> "$GITHUB_ENV"
+            echo "::warning::Secret keystore belum lengkap. Build memakai debug keystore."
           fi
+          echo "BUILD_MODE=$MODE" >> "$GITHUB_ENV"
+          echo "Mode build: $MODE"
 
       - name: Import project
         shell: bash
