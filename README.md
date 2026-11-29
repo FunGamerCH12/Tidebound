@@ -1,31 +1,17 @@
-# Tidebound — Fase 1
+# Tidebound
 
-Prototype survival rakit 3D original menggunakan Godot 4.3 dan GDScript.
+Game survival 3D di atas rakit (Godot 4.3, renderer Mobile, landscape). Semua aset dibuat lewat kode (tanpa file aset luar).
 
-## Fitur Fase 1
-- Laut 3D dengan shader gelombang (vertex displacement).
-- Rakit mengapung dan sedikit miring.
-- Karakter 3D dengan joystick kiri dan kamera sentuh di sisi kanan.
-- Tombol lompat, ambil barang, inventaris, dan simpan.
-- Barang hanyut: kayu, plastik, jerami, dan benih.
-- Autoload GameState (inventaris, stat, save/load) dan Audio.
-- GitHub Actions untuk ekspor APK Android arm64-v8a (rilis bertanda tangan jika secret keystore ada).
+## Kontrol
+- Joystick kiri: jalan/berenang. Geser layar kanan: putar kamera.
+- **KAIT**: bidik barang hanyut dengan titik tengah lalu tekan.
+- **AKSI**: menyesuaikan konteks (buka meja/peti/panggangan/penyuling/petak, tebang, pakai alat). Saat BANGUN aktif, tombol ini memasang bagian.
+- **LOMPAT** (jadi **NAIK** saat berenang: naik ke rakit bila dekat), **SELAM** (tahan), **JANGKAR** (hentikan rakit).
+- **TAS**: inventaris 20 slot (baris atas = hotbar), tab BUAT (crafting) dan RISET.
+- **BANGUN**: pilih bagian di daftar kiri, bidik lokasi (hijau = valid), PASANG / BONGKAR / PERBAIKI.
 
-Seluruh visual dibuat dari primitive mesh dan shader original. Fase ini belum berisi sistem pertarungan atau senjata.
-
-## Struktur
-```
-.github/workflows/build.yml
-assets/ocean.gdshader
-scenes/Main.tscn
-scripts/Audio.gd
-scripts/FloatingItem.gd
-scripts/GameState.gd
-scripts/Main.gd
-scripts/VirtualJoystick.gd
-export_presets.cfg
-project.godot
-```
+## Fitur
+Laut bergelombang, siklus siang-malam, cuaca (cerah/hujan/badai), kait dan barang hanyut (tong berisi acak), bangun modular (fondasi, dinding, atap, meja riset, layar, jaring, penyuling, panggangan, petak tanam, peti), riset, crafting (kapak, tombak, pancing, dayung, gelas, tali), lapar/haus/oksigen, memancing, memasak, menyuling air, bertani kentang, hiu yang menggigit rakit dan pemain, navigasi (layar, dayung, jangkar, arah angin), pulau sumber daya dengan peti harta, menyelam ke dasar laut, simpan otomatis.
 
 ## Build APK lewat HP
 1. Push file ke branch `main` (atau jalankan manual lewat tab **Actions**).

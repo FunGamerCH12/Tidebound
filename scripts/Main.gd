@@ -1,337 +1,536 @@
 extends Node3D
 
-const JOYSTICK = preload("res://scripts/VirtualJoystick.gd")
-const ITEM = preload("res://scripts/FloatingItem.gd")
-const OCEAN_SHADER = preload("res://assets/ocean.gdshader")
+const SAVE_INTERVAL := 40.0
 
-var raft: StaticBody3D
-var player: CharacterBody3D
-var camera_pivot: Node3D
-var camera: Camera3D
-var joystick: VirtualJoystick
-var status_label: Label
-var inventory_label: Label
-var notice_label: Label
-var sun: DirectionalLight3D
-var ocean_material: ShaderMaterial
+var world: World
+var raft: Raft
+var player: Player
+var hud: HUD
+var cam_pivot: Node3D
+var cam: Camera3D
+var yaw := 0.6
+var pitch := -0.38
+var cam_dist := 6.5
+var save_t := 0.0
+var hook_cd := 0.0
+var build_mode := false
+var build_sel := ""
+var build_target := {}
+var fishing_t := -1.0
+var dead := false
+var prompt_t := 0.0
+var quality_high := true
+var chest_key := ""
 var elapsed := 0.0
-var spawn_timer := 0.0
-var daylight := 0.8
-var inventory_visible := false
-var looking := false
-var last_touch := Vector2.ZERO
 
 func _ready() -> void:
     randomize()
-    _build_world()
-    _build_player()
-    _build_ui()
-    GameState.load_game()
-    GameState.inventory_changed.connect(_refresh_inventory)
-    _refresh_inventory()
-    for i in range(8):
-        _spawn_item()
-
-func _build_world() -> void:
-    var world := WorldEnvironment.new()
-    var env := Environment.new()
-    env.background_mode = Environment.BG_SKY
-    var sky := Sky.new()
-    var sky_mat := ProceduralSkyMaterial.new()
-    sky_mat.sky_top_color = Color(0.10, 0.38, 0.65)
-    sky_mat.sky_horizon_color = Color(0.72, 0.86, 0.91)
-    sky_mat.ground_bottom_color = Color(0.05, 0.13, 0.18)
-    sky_mat.ground_horizon_color = Color(0.42, 0.57, 0.61)
-    sky.sky_material = sky_mat
-    env.sky = sky
-    env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-    env.ambient_light_energy = 0.7
-    world.environment = env
+    world = World.new()
     add_child(world)
-
-    sun = DirectionalLight3D.new()
-    sun.rotation_degrees = Vector3(-48, -28, 0)
-    sun.light_energy = 1.2
-    sun.shadow_enabled = true
-    sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-    add_child(sun)
-
-    var sea := MeshInstance3D.new()
-    var plane := PlaneMesh.new()
-    plane.size = Vector2(300, 300)
-    plane.subdivide_width = 100
-    plane.subdivide_depth = 100
-    sea.mesh = plane
-    ocean_material = ShaderMaterial.new()
-    ocean_material.shader = OCEAN_SHADER
-    sea.material_override = ocean_material
-    sea.position.y = -0.48
-    add_child(sea)
-
-    raft = StaticBody3D.new()
-    raft.name = "Rakit"
-    var deck := MeshInstance3D.new()
-    var deck_mesh := BoxMesh.new()
-    deck_mesh.size = Vector3(4.8, 0.34, 4.8)
-    deck.mesh = deck_mesh
-    var wood := StandardMaterial3D.new()
-    wood.albedo_color = Color(0.55, 0.31, 0.14)
-    wood.roughness = 0.9
-    deck.material_override = wood
-    raft.add_child(deck)
-    var deck_collision := CollisionShape3D.new()
-    var deck_shape := BoxShape3D.new()
-    deck_shape.size = Vector3(4.8, 0.34, 4.8)
-    deck_collision.shape = deck_shape
-    raft.add_child(deck_collision)
-    for i in range(4):
-        var plank := MeshInstance3D.new()
-        var plank_mesh := BoxMesh.new()
-        plank_mesh.size = Vector3(4.65, 0.06, 0.12)
-        plank.mesh = plank_mesh
-        plank.position = Vector3(0, 0.21, -1.65 + i * 1.1)
-        plank.material_override = wood
-        raft.add_child(plank)
+    raft = Raft.new()
     add_child(raft)
-
-func _build_player() -> void:
-    player = CharacterBody3D.new()
-    player.name = "Pemain"
-    var body := MeshInstance3D.new()
-    var capsule := CapsuleMesh.new()
-    capsule.radius = 0.32
-    capsule.height = 1.45
-    body.mesh = capsule
-    var body_mat := StandardMaterial3D.new()
-    body_mat.albedo_color = Color(0.95, 0.72, 0.42)
-    body.material_override = body_mat
-    body.position.y = 0.75
-    player.add_child(body)
-
-    var head := MeshInstance3D.new()
-    var head_mesh := SphereMesh.new()
-    head_mesh.radius = 0.24
-    head_mesh.height = 0.48
-    head.mesh = head_mesh
-    var head_mat := StandardMaterial3D.new()
-    head_mat.albedo_color = Color(0.92, 0.63, 0.43)
-    head.material_override = head_mat
-    head.position.y = 1.58
-    player.add_child(head)
-
-    var shape_node := CollisionShape3D.new()
-    var shape := CapsuleShape3D.new()
-    shape.radius = 0.32
-    shape.height = 1.45
-    shape_node.shape = shape
-    shape_node.position.y = 0.75
-    player.add_child(shape_node)
-    player.position = Vector3(0, 0.2, 0)
+    player = Player.new()
     add_child(player)
+    world.raft = raft
+    world.player = player
+    cam_pivot = Node3D.new()
+    add_child(cam_pivot)
+    cam = Camera3D.new()
+    cam.position = Vector3(0, 0, cam_dist)
+    cam.far = 900.0
+    cam.current = true
+    cam_pivot.add_child(cam)
+    hud = HUD.new()
+    add_child(hud)
+    hud.hotbar_pressed.connect(_on_hotbar)
+    hud.slot_used.connect(_on_hotbar)
+    hud.action_pressed.connect(_action)
+    hud.hook_pressed.connect(_throw_hook)
+    hud.jump_pressed.connect(_on_jump)
+    hud.build_toggled.connect(_on_build_toggled)
+    hud.part_selected.connect(func(id: String): build_sel = id)
+    hud.remove_pressed.connect(_remove_part)
+    hud.repair_pressed.connect(_repair_part)
+    hud.anchor_toggled.connect(func(on: bool): world.anchored = on)
+    hud.craft_requested.connect(_on_craft)
+    hud.research_requested.connect(_on_research)
+    hud.chest_action.connect(_on_chest)
+    hud.menu_action.connect(_on_menu)
+    hud.look.connect(_on_look)
+    GameState.notice.connect(hud.notice)
+    raft.destroyed.connect(func(): _die("Rakitmu hancur dimakan hiu."))
+    var extra := GameState.load_game()
+    if extra.has("raft"):
+        raft.deserialize(extra["raft"])
+        var wd = extra.get("world", {})
+        if wd is Dictionary:
+            world.load_data(wd)
+    else:
+        raft.new_game_layout()
+    player.global_position = raft.center_global() + Vector3(0, 0.5, 0)
+    cam_pivot.global_position = player.global_position + Vector3(0, 1.5, 0)
+    hud.sound_on = not Audio.muted
+    hud.notice("Ketuk KAIT untuk mengambil barang hanyut. Buka TAS untuk crafting.")
 
-    camera_pivot = Node3D.new()
-    camera_pivot.position = Vector3(0, 1.25, 0)
-    player.add_child(camera_pivot)
-    camera = Camera3D.new()
-    camera.position = Vector3(0, 3.0, 6.6)
-    camera.rotation_degrees.x = -18
-    camera.current = true
-    camera_pivot.add_child(camera)
+func _on_look(rel: Vector2) -> void:
+    yaw -= rel.x * 0.006
+    pitch = clampf(pitch - rel.y * 0.004, -1.25, 0.2)
 
-func _build_ui() -> void:
-    var layer := CanvasLayer.new()
-    add_child(layer)
-    var root := Control.new()
-    root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-    root.mouse_filter = Control.MOUSE_FILTER_PASS
-    layer.add_child(root)
-
-    joystick = JOYSTICK.new()
-    joystick.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-    joystick.position = Vector2(28, -205)
-    joystick.size = Vector2(180, 180)
-    root.add_child(joystick)
-
-    status_label = Label.new()
-    status_label.position = Vector2(24, 18)
-    status_label.add_theme_font_size_override("font_size", 22)
-    status_label.add_theme_color_override("font_color", Color.WHITE)
-    root.add_child(status_label)
-
-    inventory_label = Label.new()
-    inventory_label.position = Vector2(24, 55)
-    inventory_label.add_theme_font_size_override("font_size", 16)
-    inventory_label.add_theme_color_override("font_color", Color(0.88, 0.97, 1.0))
-    root.add_child(inventory_label)
-
-    notice_label = Label.new()
-    notice_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-    notice_label.position = Vector2(-190, -82)
-    notice_label.size = Vector2(380, 42)
-    notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    notice_label.add_theme_font_size_override("font_size", 18)
-    notice_label.add_theme_color_override("font_color", Color(1.0, 0.91, 0.61))
-    notice_label.text = "Dekati barang hanyut lalu tekan AMBIL."
-    root.add_child(notice_label)
-
-    _make_button(root, "AMBIL", Vector2(-150, -164), Vector2(118, 64), _collect_nearby)
-    _make_button(root, "LOMPAT", Vector2(-285, -92), Vector2(112, 58), _jump)
-    _make_button(root, "TAS", Vector2(-145, -88), Vector2(90, 54), _toggle_inventory)
-    _make_button(root, "SIMPAN", Vector2(-125, 18), Vector2(100, 48), _save_game)
-
-func _make_button(parent: Control, caption: String, offset: Vector2, button_size: Vector2, action: Callable) -> void:
-    var button := Button.new()
-    button.text = caption
-    button.size = button_size
-    button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-    button.position = offset
-    button.add_theme_font_size_override("font_size", 17)
-    button.add_theme_color_override("font_color", Color.WHITE)
-    var style := StyleBoxFlat.new()
-    style.bg_color = Color(0.04, 0.20, 0.27, 0.9)
-    style.set_corner_radius_all(16)
-    style.set_border_width_all(1)
-    style.border_color = Color(0.55, 0.88, 0.91, 0.7)
-    button.add_theme_stylebox_override("normal", style)
-    button.pressed.connect(action)
-    parent.add_child(button)
+func _process(delta: float) -> void:
+    if dead:
+        return
+    elapsed += delta
+    hook_cd = maxf(0.0, hook_cd - delta)
+    player.cam_yaw = yaw
+    player.move_input = hud.stick
+    player.swim_up = hud.btn_jump.held and player.swimming
+    player.swim_down = hud.btn_dive.held and player.swimming
+    cam_pivot.rotation = Vector3(pitch, yaw, 0)
+    var follow := player.global_position + Vector3(0, 1.5, 0)
+    cam_pivot.global_position = cam_pivot.global_position.lerp(follow, clampf(delta * 14.0, 0.0, 1.0))
+    var under := cam.global_position.y < -0.05
+    world.set_underwater(under)
+    hud.set_underwater(under)
+    world.rain_fx.global_position = cam.global_position + Vector3(0, 10, 0)
+    hud.set_swimming(player.swimming)
+    if player.hurt_flash > 0.3:
+        hud.flash_damage()
+    _update_stats(delta)
+    _update_fishing(delta)
+    if build_mode:
+        _update_build()
+    prompt_t -= delta
+    if prompt_t <= 0.0:
+        prompt_t = 0.12
+        _update_prompt()
+    save_t += delta
+    if save_t > SAVE_INTERVAL:
+        save_t = 0.0
+        _save()
+    if player.global_position.y < -16.0:
+        player.global_position = raft.center_global() + Vector3(0, 1.0, 0)
 
 func _physics_process(delta: float) -> void:
-    _move_player(delta)
-    elapsed += delta
-    raft.position.y = sin(elapsed * 0.8) * 0.10
-    raft.rotation.z = sin(elapsed * 0.55) * 0.012
-    raft.rotation.x = cos(elapsed * 0.62) * 0.012
-    spawn_timer += delta
-    if spawn_timer > 6.0:
-        spawn_timer = 0.0
-        _spawn_item()
-    daylight = 0.55 + 0.45 * sin(elapsed * 0.0022 - PI * 0.5)
-    sun.light_energy = 0.35 + daylight * 1.0
-    ocean_material.set_shader_parameter("daylight", daylight)
-    status_label.text = "TIDEB0UND  •  HARI %d" % (1 + int(elapsed / 240.0))
+    if dead:
+        return
+    raft.position.y = sin(elapsed * 0.9) * 0.04 * world.wave_amp
+    var paddle := Vector3.ZERO
+    if GameState.equipped_id() == "dayung" and hud.btn_action.held and not build_mode:
+        paddle = Vector3(-sin(yaw), 0, -cos(yaw))
+    world.update_motion(delta, raft.sail_count(), paddle)
 
-func _process(_delta: float) -> void:
-    if inventory_visible:
-        inventory_label.text = "INVENTARIS\n" + GameState.get_inventory_text()
+func _update_stats(delta: float) -> void:
+    GameState.change_stat("lapar", -0.11 * delta)
+    GameState.change_stat("haus", -0.15 * delta)
+    if player.head_under:
+        GameState.change_stat("oksigen", -4.0 * delta)
     else:
-        inventory_label.text = "Barang terkumpul: %d" % _total_items()
+        GameState.change_stat("oksigen", 45.0 * delta)
+    var s: Dictionary = GameState.stats
+    if float(s["oksigen"]) <= 0.01:
+        GameState.change_stat("nyawa", -12.0 * delta)
+        hud.flash_damage()
+    if float(s["lapar"]) <= 0.0 or float(s["haus"]) <= 0.0:
+        GameState.change_stat("nyawa", -1.5 * delta)
+    elif float(s["lapar"]) > 50.0 and float(s["haus"]) > 50.0:
+        GameState.change_stat("nyawa", 0.6 * delta)
+    if float(s["nyawa"]) <= 0.0:
+        _die("Kamu tidak selamat di tengah laut.")
 
-func _move_player(delta: float) -> void:
-    var input_vec: Vector2 = joystick.output
-    var forward := -camera.global_basis.z
-    forward.y = 0.0
-    forward = forward.normalized()
-    var right := camera.global_basis.x
-    right.y = 0.0
-    right = right.normalized()
-    var direction := (right * input_vec.x + forward * input_vec.y).normalized()
-    player.velocity.x = direction.x * 3.8
-    player.velocity.z = direction.z * 3.8
-    if not player.is_on_floor():
-        player.velocity.y -= 18.0 * delta
+func _die(msg: String) -> void:
+    if dead:
+        return
+    dead = true
+    GameState.delete_save()
+    hud.show_game_over("%s\nBertahan %d hari, menempuh %d m." % [msg, world.day_number(), int(world.distance)])
+
+# ---------- aksi ----------
+
+func _cam_forward_flat() -> Vector3:
+    return Vector3(-sin(yaw), 0, -cos(yaw))
+
+func _screen_center() -> Vector2:
+    return get_viewport().get_visible_rect().size * 0.5
+
+func _hook_candidate() -> FloatingItem:
+    var best: FloatingItem = null
+    var best_ang := 0.25
+    var fwd := -cam.global_basis.z
+    for n in get_tree().get_nodes_in_group("floating_items"):
+        var fi := n as FloatingItem
+        if fi == null or fi.puller != null:
+            continue
+        if player.global_position.distance_to(fi.global_position) > 28.0:
+            continue
+        var ang := fwd.angle_to(fi.global_position - cam.global_position)
+        if ang < best_ang:
+            best_ang = ang
+            best = fi
+    return best
+
+func _throw_hook() -> void:
+    if dead or hook_cd > 0.0:
+        return
+    var fi := _hook_candidate()
+    if fi != null:
+        fi.pull_to(player)
+        hook_cd = 0.7
+        Audio.play("hook")
     else:
-        player.velocity.y = -0.2
-    player.move_and_slide()
-    player.position.x = clampf(player.position.x, -2.0, 2.0)
-    player.position.z = clampf(player.position.z, -2.0, 2.0)
+        hook_cd = 0.4
+        hud.notice("Bidik barang hanyut dengan titik tengah layar")
 
-func _input(event: InputEvent) -> void:
-    var screen_width := get_viewport().get_visible_rect().size.x
-    if event is InputEventScreenTouch:
-        if event.pressed and event.position.x > screen_width * 0.48:
-            looking = true
-            last_touch = event.position
-        elif not event.pressed:
-            looking = false
-    elif event is InputEventScreenDrag and looking:
-        var delta_pos: Vector2 = event.position - last_touch
-        last_touch = event.position
-        camera_pivot.rotation.y -= delta_pos.x * 0.006
-        camera_pivot.rotation.x = clampf(camera_pivot.rotation.x - delta_pos.y * 0.004, -0.65, 0.35)
+func _on_jump() -> void:
+    if dead:
+        return
+    if player.swimming:
+        var best := ""
+        var bd := 4.0
+        for k in raft.foundation_keys():
+            var d := raft.part_global_pos(k).distance_to(player.global_position)
+            if d < bd:
+                bd = d
+                best = k
+        if best != "":
+            player.climb_onto(raft.part_global_pos(best))
+            hud.notice("Naik ke rakit")
+        return
+    player.want_jump = true
 
-func _spawn_item() -> void:
-    var names := ["Kayu", "Plastik", "Jerami", "Benih"]
-    var item: FloatingItem = ITEM.new()
-    item.item_name = names[randi() % names.size()]
-    item.amount = 2 if randf() < 0.12 else 1
-    var visual := MeshInstance3D.new()
-    var mat := StandardMaterial3D.new()
-    match item.item_name:
-        "Kayu":
-            var mesh := BoxMesh.new()
-            mesh.size = Vector3(0.85, 0.18, 0.22)
-            visual.mesh = mesh
-            mat.albedo_color = Color(0.48, 0.25, 0.10)
-        "Plastik":
-            var mesh := SphereMesh.new()
-            mesh.radius = 0.24
-            mesh.height = 0.42
-            visual.mesh = mesh
-            mat.albedo_color = Color(0.94, 0.67, 0.18)
-        "Jerami":
-            var mesh := BoxMesh.new()
-            mesh.size = Vector3(0.48, 0.18, 0.38)
-            visual.mesh = mesh
-            mat.albedo_color = Color(0.82, 0.72, 0.35)
+func _nearest_harvestable() -> Harvestable:
+    var best: Harvestable = null
+    var bd := 3.2
+    var ppos := player.global_position + Vector3(0, 0.8, 0)
+    for n in get_tree().get_nodes_in_group("harvestables"):
+        var h := n as Harvestable
+        if h == null or h.is_queued_for_deletion():
+            continue
+        var d := h.global_position.distance_to(ppos)
+        if d < bd:
+            bd = d
+            best = h
+    return best
+
+func _action() -> void:
+    if dead:
+        return
+    if build_mode:
+        _place()
+        return
+    var key := raft.interactable_near(player.global_position, 3.2)
+    if key != "":
+        var r := raft.interact(key)
+        if r.has("open"):
+            if r["open"] == "riset":
+                hud.research_ok = true
+                hud.open_modal("riset")
+            elif r["open"] == "peti":
+                chest_key = str(r["key"])
+                _refresh_chest_info()
+                hud.open_modal("peti")
+        elif str(r["msg"]) != "":
+            hud.notice(str(r["msg"]))
+            Audio.play("click")
+        return
+    var h := _nearest_harvestable()
+    if h != null:
+        hud.notice(h.interact(GameState.equipped_id()))
+        return
+    _use_tool()
+
+func _water_hit() -> bool:
+    var o := cam.project_ray_origin(_screen_center())
+    var d := cam.project_ray_normal(_screen_center())
+    var hit = Plane(Vector3.UP, 0.0).intersects_ray(o, d)
+    return hit != null and o.distance_to(hit as Vector3) < 14.0
+
+func _use_tool() -> void:
+    var id := GameState.equipped_id()
+    match id:
+        "tombak":
+            var best: Shark = null
+            var bd := 6.0
+            for n in get_tree().get_nodes_in_group("sharks"):
+                var sh := n as Shark
+                if sh == null:
+                    continue
+                var to := sh.global_position - player.global_position
+                if to.length() < bd and _cam_forward_flat().dot(Vector3(to.x, 0, to.z).normalized()) > 0.1:
+                    bd = to.length()
+                    best = sh
+            if best != null:
+                best.hit(30.0)
+            else:
+                hud.notice("Tidak ada hiu dalam jangkauan tombak")
+        "pancing":
+            if fishing_t >= 0.0:
+                fishing_t = -1.0
+                hud.notice("Pancing ditarik")
+            elif _water_hit():
+                fishing_t = randf_range(4.0, 8.0)
+                hud.notice("Memancing...")
+            else:
+                hud.notice("Bidik ke air")
+        "gelas":
+            if _water_hit():
+                if GameState.remove_item("gelas", 1):
+                    GameState.add_item("air_asin", 1)
+                    Audio.play("splash")
+                    hud.notice("Gelas terisi air asin. Suling di Penyuling!")
+            else:
+                hud.notice("Bidik ke air laut")
+        "dayung":
+            hud.notice("Tahan tombol AKSI untuk mendayung")
+        "palu":
+            hud.notice("Buka BANGUN untuk memasang bagian rakit")
+        "kapak":
+            hud.notice("Dekati pohon atau batu lalu tekan AKSI")
         _:
-            var mesh := SphereMesh.new()
-            mesh.radius = 0.20
-            mesh.height = 0.36
-            visual.mesh = mesh
-            mat.albedo_color = Color(0.24, 0.72, 0.39)
-    visual.material_override = mat
-    item.add_child(visual)
-    var collision := CollisionShape3D.new()
-    var sphere := SphereShape3D.new()
-    sphere.radius = 0.55
-    collision.shape = sphere
-    item.add_child(collision)
-    var angle := randf() * TAU
-    var distance := randf_range(5.0, 10.0)
-    item.position = Vector3(cos(angle) * distance, -0.12, sin(angle) * distance)
-    add_child(item)
+            hud.notice("Pilih alat di hotbar")
 
-func _collect_nearby() -> void:
-    var closest: FloatingItem = null
-    var best_distance := 4.0
-    for node in get_tree().get_nodes_in_group("floating_items"):
-        if node is FloatingItem and not node.collected:
-            var distance := player.global_position.distance_to(node.global_position)
-            if distance < best_distance:
-                best_distance = distance
-                closest = node
-    if closest:
-        var name := closest.item_name
-        closest.collect()
-        _show_notice("Berhasil mengambil %s." % name)
+func _update_fishing(delta: float) -> void:
+    if fishing_t < 0.0:
+        return
+    if GameState.equipped_id() != "pancing":
+        fishing_t = -1.0
+        return
+    fishing_t -= delta
+    if fishing_t <= 0.0:
+        fishing_t = -1.0
+        Audio.play("splash")
+        if randf() < 0.85:
+            GameState.add_item("ikan_mentah", 1)
+            hud.notice("Dapat Ikan Mentah!")
+        else:
+            GameState.add_item("plastik", 1)
+            hud.notice("Menarik Plastik")
+
+func _on_hotbar(i: int) -> void:
+    var s = GameState.slots[i]
+    if s == null:
+        return
+    var id: String = s["id"]
+    var t := GameState.item_type(id)
+    var msg := GameState.use_slot(i)
+    if t == "tool":
+        build_mode = (id == "palu")
+        hud.set_build_mode(build_mode)
+        if not build_mode:
+            raft.clear_ghost()
+    if msg != "":
+        hud.notice(msg)
+    hud._refresh_hotbar()
+
+# ---------- bangun ----------
+
+func _on_build_toggled(on: bool) -> void:
+    build_mode = on
+    if not on:
+        raft.clear_ghost()
+        build_target = {}
+        hud.set_target("")
     else:
-        _show_notice("Dekati barang hanyut terlebih dahulu.")
+        hud.notice("Pilih bagian di kiri, bidik lokasi, tekan PASANG")
 
-func _jump() -> void:
-    if player.is_on_floor():
-        player.velocity.y = 5.8
+func _update_build() -> void:
+    build_target = {}
+    if build_sel == "" or not GameState.PARTS.has(build_sel):
+        raft.clear_ghost()
+        hud.set_target("Pilih bagian di daftar kiri")
+        return
+    var o := cam.project_ray_origin(_screen_center())
+    var d := cam.project_ray_normal(_screen_center())
+    var cell := Vector2i.ZERO
+    var edge := -1
+    if build_sel == "fondasi":
+        var hit = Plane(Vector3.UP, 0.0).intersects_ray(o, d)
+        if hit == null or o.distance_to(hit as Vector3) > 18.0:
+            raft.clear_ghost()
+            hud.set_target("Bidik air di tepi rakit")
+            return
+        cell = raft.nearest_foundation_cell(raft.to_local(hit as Vector3))
+    else:
+        var q := PhysicsRayQueryParameters3D.create(o, o + d * 14.0, 4)
+        var res := get_world_3d().direct_space_state.intersect_ray(q)
+        if res.is_empty():
+            raft.clear_ghost()
+            hud.set_target("Bidik lantai rakit")
+            return
+        var local := raft.to_local(res["position"])
+        cell = raft.nearest_foundation_cell(local)
+        edge = Raft.edge_from_offset(local.x - cell.x * Raft.CELL, local.z - cell.y * Raft.CELL)
+    var why := raft.placement_check(build_sel, cell, edge if build_sel == "dinding" else -1)
+    build_target = {"cell": cell, "edge": edge, "reason": why}
+    raft.set_ghost(build_sel, cell, edge, why == "")
+    hud.set_target("OK" if why == "" else why)
 
-func _toggle_inventory() -> void:
-    inventory_visible = not inventory_visible
-    _refresh_inventory()
+func _place() -> void:
+    if build_target.is_empty():
+        hud.notice("Bidik lokasi dulu")
+        return
+    var why := raft.place(build_sel, build_target["cell"], build_target["edge"])
+    if why != "":
+        hud.notice(why)
+    else:
+        hud.notice("%s dipasang" % GameState.PARTS[build_sel]["n"])
+        hud.refresh_build_list()
 
-func _refresh_inventory() -> void:
-    if inventory_label:
-        inventory_label.text = "INVENTARIS\n" + GameState.get_inventory_text() if inventory_visible else "Barang terkumpul: %d" % _total_items()
+func _ray_part() -> String:
+    var o := cam.project_ray_origin(_screen_center())
+    var d := cam.project_ray_normal(_screen_center())
+    var res := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(o, o + d * 14.0, 4))
+    if res.is_empty():
+        return ""
+    var col = res["collider"]
+    if col != null and col.has_meta("key"):
+        return str(col.get_meta("key"))
+    return ""
 
-func _total_items() -> int:
-    var total := 0
-    for value in GameState.inventory.values():
-        total += int(value)
-    return total
+func _remove_part() -> void:
+    var key := _ray_part()
+    if key == "":
+        hud.notice("Bidik bagian rakit")
+        return
+    if raft.part_type(key) == "fondasi" and raft.foundation_keys().size() <= 1:
+        hud.notice("Fondasi terakhir tidak bisa dibongkar")
+        return
+    raft.remove_part(key, true)
+    hud.notice("Dibongkar (50% bahan kembali)")
+    hud.refresh_build_list()
 
-func _save_game() -> void:
-    GameState.save_game()
-    _show_notice("Progres tersimpan di perangkat.")
+func _repair_part() -> void:
+    var key := _ray_part()
+    hud.notice(raft.repair(key) if key != "" else "Bidik bagian rakit")
 
-func _show_notice(message: String) -> void:
-    notice_label.text = message
-    await get_tree().create_timer(2.0).timeout
-    if is_instance_valid(notice_label) and notice_label.text == message:
-        notice_label.text = "Dekati barang hanyut lalu tekan AMBIL."
+# ---------- crafting, riset, peti, menu ----------
+
+func _has_room(id: String) -> bool:
+    if GameState.slots.find(null) != -1:
+        return true
+    if GameState.stack_max(id) > 1:
+        for s in GameState.slots:
+            if s != null and s["id"] == id and int(s["n"]) < GameState.stack_max(id):
+                return true
+    return false
+
+func _on_craft(id: String) -> void:
+    var def: Dictionary = GameState.RECIPES[id]
+    if not GameState.has_items(def["cost"]):
+        hud.notice("Bahan kurang")
+        return
+    GameState.spend(def["cost"])
+    if not _has_room(id):
+        for k in def["cost"].keys():
+            GameState.add_item(str(k), int(def["cost"][k]))
+        hud.notice("Tas penuh")
+        return
+    GameState.add_item(id, 1)
+    Audio.play("build")
+    hud.notice("%s dibuat" % GameState.item_name(id))
+    hud.render_modal()
+
+func _on_research(id: String) -> void:
+    var cost: Dictionary = GameState.RESEARCH[id]
+    if not GameState.spend(cost):
+        hud.notice("Bahan kurang")
+        return
+    GameState.unlocked[id] = true
+    Audio.play("pick")
+    hud.notice("Riset selesai: %s" % (GameState.item_name(id) if GameState.ITEMS.has(id) else str(GameState.PARTS[id]["n"])))
+    hud.refresh_build_list()
+    hud.render_modal()
+
+func _refresh_chest_info() -> void:
+    if not raft.has_part(chest_key):
+        hud.chest_info = ""
+        return
+    var d: Dictionary = raft.parts[chest_key]["d"]
+    var items: Dictionary = d.get("items", {})
+    var lines: PackedStringArray = []
+    for id in items.keys():
+        lines.append("%s x%d" % [GameState.item_name(str(id)), int(items[id])])
+    hud.chest_info = "Isi peti:\n" + (", ".join(lines) if not lines.is_empty() else "(kosong)")
+
+func _on_chest(what: String) -> void:
+    if not raft.has_part(chest_key):
+        return
+    var d: Dictionary = raft.parts[chest_key]["d"]
+    if not d.has("items"):
+        d["items"] = {}
+    var items: Dictionary = d["items"]
+    if what == "simpan":
+        for i in GameState.slots.size():
+            var s = GameState.slots[i]
+            if s != null and GameState.item_type(str(s["id"])) != "tool":
+                items[s["id"]] = int(items.get(s["id"], 0)) + int(s["n"])
+                GameState.slots[i] = null
+    else:
+        for id in items.keys():
+            var left := GameState.add_item(str(id), int(items[id]))
+            if left > 0:
+                items[id] = left
+            else:
+                items.erase(id)
+    GameState.inventory_changed.emit()
+    _refresh_chest_info()
+    hud.render_modal()
+
+func _on_menu(what: String) -> void:
+    match what:
+        "simpan":
+            _save()
+            hud.notice("Progres tersimpan")
+            hud.close_modal()
+        "suara":
+            Audio.set_muted(not Audio.muted)
+            hud.sound_on = not Audio.muted
+        "grafik":
+            quality_high = not quality_high
+            get_viewport().scaling_3d_scale = 1.0 if quality_high else 0.7
+            hud.quality_high = quality_high
+        "baru", "baru_langsung":
+            GameState.delete_save()
+            GameState.reset_new_game()
+            get_tree().reload_current_scene()
+
+func _save() -> void:
+    if dead:
+        return
+    GameState.save_game({"raft": raft.serialize(), "world": world.save_data()})
+
+func _update_prompt() -> void:
+    var txt := ""
+    var act := "AKSI"
+    if build_mode:
+        act = "PASANG"
+        txt = "Bangun: " + (GameState.PARTS[build_sel]["n"] if GameState.PARTS.has(build_sel) else "pilih bagian")
+        hud.set_compass_info(world, yaw)
+    else:
+        var key := raft.interactable_near(player.global_position, 3.2)
+        var h := _nearest_harvestable()
+        if key != "":
+            txt = str(GameState.PARTS[raft.part_type(key)]["n"])
+            act = "BUKA"
+        elif h != null:
+            txt = h.title()
+            act = "AMBIL"
+        else:
+            match GameState.equipped_id():
+                "tombak": act = "SERANG"
+                "pancing": act = "TARIK" if fishing_t >= 0.0 else "PANCING"
+                "gelas": act = "ISI AIR"
+                "dayung": act = "DAYUNG"
+        var fi := _hook_candidate()
+        hud.set_target("" if fi == null else "Kait: %s (%d m)" % [GameState.item_name(fi.id) if fi.id != "tong" else "Tong", int(player.global_position.distance_to(fi.global_position))])
+    hud.set_prompt(txt)
+    hud.set_action_text(act)
+    var isl := world.nearest_island()
+    var isl_txt := ""
+    if isl != null:
+        isl_txt = "\nPulau: %d m" % maxi(0, int(isl.global_position.length() - float(isl.get_meta("radius"))))
+    hud.set_info("%s\nCuaca: %s%s\nJarak: %d m" % [world.time_text(), world.weather, isl_txt, int(world.distance)])
+    hud.set_compass_info(world, yaw)
+
+func _notification(what: int) -> void:
+    if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_WM_GO_BACK_REQUEST:
+        _save()
